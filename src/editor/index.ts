@@ -12,7 +12,6 @@ import {
   drawSelection,
   dropCursor,
   EditorView,
-  highlightActiveLine,
   keymap,
   placeholder,
 } from '@codemirror/view';
@@ -24,6 +23,19 @@ import {
   createSourceModeField,
   setSourceModeEffect,
 } from './livePreview';
+
+const editorBaseTheme = EditorView.theme({
+  '&.cm-focused': {
+    outline: 'none',
+  },
+  '& .cm-cursor, & .cm-dropCursor': {
+    borderLeftColor: 'var(--cursor-color, var(--text-primary))',
+    borderLeftWidth: '2px',
+  },
+  '& .cm-content': {
+    caretColor: 'var(--cursor-color, var(--text-primary))',
+  },
+});
 
 const codeHighlightStyle = HighlightStyle.define([
   { tag: [tags.keyword, tags.controlKeyword, tags.definitionKeyword, tags.moduleKeyword], class: 'tok-keyword' },
@@ -89,7 +101,7 @@ export function createMarkdownEditor(
       dropCursor(),
       indentOnInput(),
       bracketMatching(),
-      highlightActiveLine(),
+      editorBaseTheme,
       EditorView.lineWrapping,
       placeholder('開始撰寫 Markdown 內容…'),
       markdown({

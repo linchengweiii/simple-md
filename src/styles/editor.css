@@ -25,7 +25,7 @@
 
 .cm-content {
   padding: 0;
-  caret-color: var(--accent);
+  caret-color: var(--cursor-color);
 }
 
 .cm-line {
@@ -33,27 +33,27 @@
   border-radius: 3px;
 }
 
-.cm-editor .cm-line.cm-activeLine:not(.cm-md-code-block-line) {
-  background-color: transparent;
-}
-
+.cm-editor .cm-line.cm-activeLine:not(.cm-md-code-block-line),
 .cm-editor.cm-focused .cm-line.cm-activeLine:not(.cm-md-code-block-line) {
-  background-color: var(--bg-active-line);
+  background-color: transparent;
 }
 
 .cm-editor .cm-line.cm-md-code-block-line.cm-activeLine {
   background-color: var(--bg-subtle);
 }
 
-.cm-cursor,
-.cm-dropCursor {
-  border-left: 2px solid var(--accent);
+.cm-editor .cm-cursor,
+.cm-editor .cm-dropCursor {
+  border-left: 2px solid var(--cursor-color);
 }
 
 .cm-selectionBackground,
 .cm-editor.cm-focused .cm-selectionBackground,
 ::selection {
   background-color: var(--bg-selection) !important;
+  border: none;
+  outline: none;
+  box-shadow: none;
 }
 
 .cm-placeholder {

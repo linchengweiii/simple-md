@@ -15,13 +15,14 @@
   --bg-muted: #eff2f5;
   --bg-hover: rgba(36, 41, 46, 0.05);
   --bg-active: rgba(36, 41, 46, 0.09);
-  --bg-active-line: rgba(36, 41, 46, 0.026);
+  --bg-active-line: transparent;
   --bg-selection: rgba(37, 99, 235, 0.15);
   --bg-inline-code: rgba(175, 184, 193, 0.22);
   --bg-table-stripe: #fafbfc;
 
   /* Ink / Text */
   --text-primary: #24292e;
+  --cursor-color: #1f2328;
   --text-heading: #1b1f23;
   --text-secondary: #57606a;
   --text-tertiary: #8c959f;
@@ -88,13 +89,14 @@
   --bg-muted: #303339;
   --bg-hover: rgba(255, 255, 255, 0.06);
   --bg-active: rgba(255, 255, 255, 0.11);
-  --bg-active-line: rgba(255, 255, 255, 0.032);
+  --bg-active-line: transparent;
   --bg-selection: rgba(96, 165, 250, 0.24);
   --bg-inline-code: rgba(255, 255, 255, 0.08);
   --bg-table-stripe: #232529;
 
   /* Ink / Text */
   --text-primary: #e5e7eb;
+  --cursor-color: #ffffff;
   --text-heading: #f3f4f6;
   --text-secondary: #9ca3af;
   --text-tertiary: #6b7280;
