@@ -1,209 +1,75 @@
 export const DEFAULT_FILENAME = 'untitled.md';
-
-export interface ImportedFile {
-  filename: string;
-  content: string;
-}
-
+export interface ImportedFile { filename: string; content: string; }
 export interface DragDropCallbacks {
   onFileDrop: (file: ImportedFile) => void;
   onDragStateChange?: (isDragging: boolean) => void;
   onError?: (error: Error) => void;
 }
 
-const ACCEPTED_EXTENSIONS = ['.md', '.markdown', '.txt'];
+const EXT_RE = /\.(md|markdown|txt)$/i;
+const MIME_OK = new Set(['text/markdown', 'text/plain', 'text/x-markdown']);
+const toErr = (e: unknown) => (e instanceof Error ? e : new Error(String(e)));
 
 export function ensureMdExtension(filename: string): string {
-  const trimmed = filename.trim();
-  if (!trimmed) {
-    return DEFAULT_FILENAME;
-  }
-  if (/\.md$/i.test(trimmed)) {
-    return trimmed;
-  }
-  if (/\.(markdown|txt)$/i.test(trimmed)) {
-    return trimmed.replace(/\.(markdown|txt)$/i, '.md');
-  }
-  return `${trimmed}.md`;
+  const stem = filename.replace(/[\\/:*?"<>|]/g, '').trim().replace(EXT_RE, '').trim();
+  return stem && !/^\.+$/.test(stem) ? `${stem}.md` : DEFAULT_FILENAME;
 }
 
-export function isSupportedMarkdownFile(file: File): boolean {
-  const lowerName = file.name.toLowerCase();
-  if (ACCEPTED_EXTENSIONS.some((ext) => lowerName.endsWith(ext))) {
-    return true;
-  }
-  return (
-    file.type === 'text/markdown' ||
-    file.type === 'text/plain' ||
-    file.type === 'text/x-markdown'
-  );
+async function readTextFile(file: File): Promise<ImportedFile> {
+  try { return { filename: ensureMdExtension(file.name), content: await file.text() }; }
+  catch { throw new Error(`無法讀取檔案「${file.name}」。`); }
 }
 
-export function readTextFile(file: File): Promise<ImportedFile> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      resolve({
-        filename: ensureMdExtension(file.name),
-        content: typeof reader.result === 'string' ? reader.result : '',
-      });
-    };
-    reader.onerror = () => {
-      reject(reader.error ?? new Error(`Failed to read file "${file.name}".`));
-    };
-    reader.readAsText(file, 'utf-8');
+export function importFile(onLoad: (file: ImportedFile) => void, onError?: (err: Error) => void): void {
+  const input = Object.assign(document.createElement('input'), {
+    type: 'file',
+    accept: '.md,.markdown,.txt,text/markdown,text/plain',
   });
-}
-
-export function newFile(
-  currentContent: string,
-  confirmDiscard?: () => boolean,
-): ImportedFile | null {
-  if (currentContent.trim().length > 0 && confirmDiscard && !confirmDiscard()) {
-    return null;
-  }
-  return {
-    filename: DEFAULT_FILENAME,
-    content: '',
-  };
-}
-
-export function importFile(
-  onLoad: (file: ImportedFile) => void,
-  onError?: (error: Error) => void,
-): void {
-  const input = document.createElement('input');
-  input.type = 'file';
-  input.accept = '.md,.markdown,.txt,text/markdown,text/plain';
   input.style.display = 'none';
-
-  const cleanup = () => {
-    input.remove();
-  };
-
+  const done = () => input.remove();
   input.addEventListener('change', () => {
     const file = input.files?.[0];
-    if (!file) {
-      cleanup();
-      return;
-    }
-
-    readTextFile(file)
-      .then((imported) => {
-        onLoad(imported);
-      })
-      .catch((err) => {
-        const error = err instanceof Error ? err : new Error(String(err));
-        onError?.(error);
-      })
-      .finally(cleanup);
+    if (!file) return done();
+    readTextFile(file).then(onLoad, (e) => onError?.(toErr(e))).finally(done);
   });
-
-  input.addEventListener('cancel', cleanup);
+  input.addEventListener('cancel', done);
   document.body.appendChild(input);
   input.click();
 }
 
 export function exportFile(content: string, filename: string): string {
   const finalName = ensureMdExtension(filename);
-  const blob = new Blob([content], { type: 'text/markdown;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = finalName;
+  const url = URL.createObjectURL(new Blob([content], { type: 'text/markdown;charset=utf-8' }));
+  const link = Object.assign(document.createElement('a'), { href: url, download: finalName });
   link.style.display = 'none';
   document.body.appendChild(link);
   link.click();
   link.remove();
-
-  // Revoke object URL on next tick so download starts reliably across browsers
-  setTimeout(() => {
-    URL.revokeObjectURL(url);
-  }, 1000);
-
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
   return finalName;
 }
 
-export function setupDragAndDrop(
-  target: HTMLElement,
-  callbacks: DragDropCallbacks,
-): () => void {
-  let dragDepth = 0;
+export function setupDragAndDrop(target: HTMLElement, cb: DragDropCallbacks): () => void {
+  const ac = new AbortController();
+  const opts = { signal: ac.signal };
+  let depth = 0;
+  const hasFiles = (e: DragEvent) => Boolean(e.dataTransfer?.types?.includes('Files'));
+  const setDrag = (on: boolean) => { target.classList.toggle('is-drag-over', on); cb.onDragStateChange?.(on); };
 
-  const hasFiles = (event: DragEvent): boolean => {
-    const types = event.dataTransfer?.types;
-    return Boolean(types && Array.from(types).includes('Files'));
-  };
-
-  const setDragging = (dragging: boolean) => {
-    target.classList.toggle('is-drag-over', dragging);
-    callbacks.onDragStateChange?.(dragging);
-  };
-
-  const handleDragEnter = (event: DragEvent) => {
-    if (!hasFiles(event)) return;
-    event.preventDefault();
-    dragDepth += 1;
-    if (dragDepth === 1) {
-      setDragging(true);
-    }
-  };
-
-  const handleDragOver = (event: DragEvent) => {
-    if (!hasFiles(event)) return;
-    event.preventDefault();
-    if (event.dataTransfer) {
-      event.dataTransfer.dropEffect = 'copy';
-    }
-  };
-
-  const handleDragLeave = (event: DragEvent) => {
-    if (!hasFiles(event)) return;
-    event.preventDefault();
-    dragDepth = Math.max(0, dragDepth - 1);
-    if (dragDepth === 0) {
-      setDragging(false);
-    }
-  };
-
-  const handleDrop = (event: DragEvent) => {
-    event.preventDefault();
-    dragDepth = 0;
-    setDragging(false);
-
-    const file = event.dataTransfer?.files?.[0];
+  target.addEventListener('dragenter', (e) => { if (hasFiles(e)) { e.preventDefault(); if (++depth === 1) setDrag(true); } }, opts);
+  target.addEventListener('dragover', (e) => { if (hasFiles(e)) { e.preventDefault(); if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy'; } }, opts);
+  target.addEventListener('dragleave', (e) => { if (hasFiles(e)) { e.preventDefault(); if ((depth = Math.max(0, depth - 1)) === 0) setDrag(false); } }, opts);
+  target.addEventListener('drop', (e) => {
+    e.preventDefault();
+    depth = 0;
+    setDrag(false);
+    const file = e.dataTransfer?.files?.[0];
     if (!file) return;
-
-    if (!isSupportedMarkdownFile(file)) {
-      callbacks.onError?.(
-        new Error(
-          `Unsupported file "${file.name}". Please drop a .md, .markdown, or .txt file.`,
-        ),
-      );
-      return;
+    if (!EXT_RE.test(file.name) && !MIME_OK.has(file.type)) {
+      return cb.onError?.(new Error(`不支援的檔案格式「${file.name}」，請拖放 .md、.markdown 或 .txt 檔案。`));
     }
+    readTextFile(file).then(cb.onFileDrop, (err) => cb.onError?.(toErr(err)));
+  }, opts);
 
-    readTextFile(file)
-      .then((imported) => {
-        callbacks.onFileDrop(imported);
-      })
-      .catch((err) => {
-        const error = err instanceof Error ? err : new Error(String(err));
-        callbacks.onError?.(error);
-      });
-  };
-
-  target.addEventListener('dragenter', handleDragEnter);
-  target.addEventListener('dragover', handleDragOver);
-  target.addEventListener('dragleave', handleDragLeave);
-  target.addEventListener('drop', handleDrop);
-
-  return () => {
-    target.removeEventListener('dragenter', handleDragEnter);
-    target.removeEventListener('dragover', handleDragOver);
-    target.removeEventListener('dragleave', handleDragLeave);
-    target.removeEventListener('drop', handleDrop);
-    setDragging(false);
-  };
+  return () => { ac.abort(); setDrag(false); };
 }

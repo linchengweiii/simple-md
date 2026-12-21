@@ -9,90 +9,53 @@ export interface StatusBarController {
   setSourceMode(enabled: boolean): void;
 }
 
-const DEFAULT_SAVE_LABELS: Record<SaveState, string> = {
+const SAVE_LABELS: Record<SaveState, string> = {
   saved: '已自動儲存',
   saving: '儲存中...',
   error: '儲存失敗',
 };
 
-export function createStatusBar(
-  initialSourceMode = false
-): StatusBarController {
-  const footer = document.createElement('footer');
-  footer.className = 'statusbar';
-  footer.id = 'statusbar';
+const span = (className: string, id = '', textContent = '') =>
+  Object.assign(document.createElement('span'), { className, ...(id && { id }), textContent });
 
-  const left = document.createElement('div');
-  left.className = 'statusbar-left';
+export function createStatusBar(initialSourceMode = false): StatusBarController {
+  const footer = Object.assign(document.createElement('footer'), { className: 'statusbar', id: 'statusbar' });
+  const left = Object.assign(document.createElement('div'), { className: 'statusbar-left' });
+  const right = Object.assign(document.createElement('div'), { className: 'statusbar-right' });
 
-  const wordsEl = document.createElement('span');
-  wordsEl.className = 'statusbar-item';
-  wordsEl.id = 'stat-words';
-  wordsEl.textContent = '0 字';
-
-  const charsEl = document.createElement('span');
-  charsEl.className = 'statusbar-item';
-  charsEl.id = 'stat-chars';
-  charsEl.textContent = '0 字元';
-
-  const linesEl = document.createElement('span');
-  linesEl.className = 'statusbar-item';
-  linesEl.id = 'stat-lines';
-  linesEl.textContent = '1 行';
-
+  const wordsEl = span('statusbar-item', 'stat-words', '0 字');
+  const charsEl = span('statusbar-item', 'stat-chars', '0 字元');
+  const linesEl = span('statusbar-item', 'stat-lines', '1 行');
   left.append(wordsEl, charsEl, linesEl);
 
-  const right = document.createElement('div');
-  right.className = 'statusbar-right';
-
-  const saveWrap = document.createElement('span');
-  saveWrap.className = 'statusbar-item statusbar-save';
-  saveWrap.id = 'status-save';
-
-  const saveDot = document.createElement('span');
-  saveDot.className = 'statusbar-dot';
+  const saveWrap = span('statusbar-item statusbar-save', 'status-save');
+  const saveDot = span('statusbar-dot');
   saveDot.setAttribute('aria-hidden', 'true');
-
-  const saveText = document.createElement('span');
-  saveText.className = 'statusbar-save-text';
-  saveText.textContent = DEFAULT_SAVE_LABELS.saved;
-
+  const saveText = span('statusbar-save-text', '', SAVE_LABELS.saved);
   saveWrap.append(saveDot, saveText);
 
-  const modeBadge = document.createElement('span');
-  modeBadge.className = 'statusbar-mode-badge';
-  modeBadge.id = 'status-mode';
-
+  const modeBadge = span('statusbar-mode-badge', 'status-mode');
   right.append(saveWrap, modeBadge);
   footer.append(left, right);
-
-  const updateStats = (stats: EditorStats) => {
-    wordsEl.textContent = `${stats.words.toLocaleString()} 字`;
-    charsEl.textContent = `${stats.chars.toLocaleString()} 字元`;
-    linesEl.textContent = `${stats.lines.toLocaleString()} 行`;
-  };
-
-  const setSaveState = (state: SaveState, label?: string) => {
-    saveWrap.classList.remove('is-saving', 'is-error');
-    if (state === 'saving') {
-      saveWrap.classList.add('is-saving');
-    } else if (state === 'error') {
-      saveWrap.classList.add('is-error');
-    }
-    saveText.textContent = label ?? DEFAULT_SAVE_LABELS[state];
-  };
 
   const setSourceMode = (enabled: boolean) => {
     modeBadge.classList.toggle('is-source', enabled);
     modeBadge.textContent = enabled ? '原始碼模式' : '即時預覽';
   };
-
   setSourceMode(initialSourceMode);
 
   return {
     element: footer,
-    updateStats,
-    setSaveState,
+    updateStats(stats) {
+      wordsEl.textContent = `${stats.words.toLocaleString()} 字`;
+      charsEl.textContent = `${stats.chars.toLocaleString()} 字元`;
+      linesEl.textContent = `${stats.lines.toLocaleString()} 行`;
+    },
+    setSaveState(state, label) {
+      saveWrap.classList.toggle('is-saving', state === 'saving');
+      saveWrap.classList.toggle('is-error', state === 'error');
+      saveText.textContent = label ?? SAVE_LABELS[state];
+    },
     setSourceMode,
   };
 }

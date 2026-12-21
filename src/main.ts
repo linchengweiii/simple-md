@@ -1,282 +1,117 @@
 import './styles/tokens.css';
 import './styles/layout.css';
 import './styles/editor.css';
-
 import { computeStats, createMarkdownEditor } from './editor';
-import {
-  DEFAULT_FILENAME,
-  ensureMdExtension,
-  exportFile,
-  importFile,
-  setupDragAndDrop,
-} from './fileOps';
+import { DEFAULT_FILENAME, ensureMdExtension, exportFile, importFile, setupDragAndDrop } from './fileOps';
 import { SAMPLE_FILENAME, SAMPLE_MARKDOWN } from './sample';
-import {
-  flushPendingContentSave,
-  getPreferredTheme,
-  loadContent,
-  loadFilename,
-  loadSourceMode,
-  saveContentDebounced,
-  saveContentImmediate,
-  saveFilename,
-  saveSourceMode,
-  saveTheme,
-} from './storage';
+import * as storage from './storage';
 import type { EditorController, ThemeMode } from './types';
 import { createStatusBar } from './ui/statusbar';
 import { createToolbar } from './ui/toolbar';
 
+const mk = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string) =>
+  Object.assign(document.createElement(tag), { className });
+
 function mountApp(): void {
   const appRoot = document.getElementById('app');
-  if (!appRoot) {
-    throw new Error('Root element #app not found.');
-  }
+  if (!appRoot) throw new Error('Root element #app not found.');
 
-  const savedContent = loadContent();
-  const initialContent = savedContent !== null ? savedContent : SAMPLE_MARKDOWN;
-  let currentFilename =
-    loadFilename() ?? (savedContent !== null ? DEFAULT_FILENAME : SAMPLE_FILENAME);
-  let currentTheme: ThemeMode = getPreferredTheme();
-  let currentSourceMode = loadSourceMode();
+  const saved = storage.loadContent();
+  const initialContent = saved ?? SAMPLE_MARKDOWN;
+  let filename = storage.loadFilename() ?? (saved !== null ? DEFAULT_FILENAME : SAMPLE_FILENAME);
+  let theme: ThemeMode = storage.getPreferredTheme();
+  let sourceMode = storage.loadSourceMode();
+  let suppressChange = false;
 
-  const applyTheme = (theme: ThemeMode) => {
-    currentTheme = theme;
-    document.documentElement.setAttribute('data-theme', theme);
-  };
-
-  const updateDocumentTitle = (filename: string) => {
+  const applyTheme = (t: ThemeMode) => { theme = t; document.documentElement.setAttribute('data-theme', t); };
+  const setFilename = (raw: string) => {
+    filename = ensureMdExtension(raw);
+    toolbar.setFilename(filename);
+    storage.saveFilename(filename);
     document.title = `${filename} — simple-md`;
   };
+  applyTheme(theme);
+  document.title = `${filename} — simple-md`;
 
-  applyTheme(currentTheme);
-  updateDocumentTitle(currentFilename);
-
-  // Toast container & helper
-  const toastContainer = document.createElement('div');
-  toastContainer.className = 'toast-container';
-  toastContainer.setAttribute('aria-live', 'polite');
-
-  const showToast = (message: string) => {
-    const toast = document.createElement('div');
-    toast.className = 'toast';
-    toast.textContent = message;
-    toastContainer.appendChild(toast);
-
-    window.setTimeout(() => {
-      toast.remove();
-    }, 2600);
+  const toastBox = mk('div', 'toast-container');
+  toastBox.setAttribute('aria-live', 'polite');
+  const showToast = (msg: string) => {
+    const el = Object.assign(mk('div', 'toast'), { textContent: msg });
+    toastBox.appendChild(el);
+    setTimeout(() => el.remove(), 2600);
   };
 
-  // Drag-and-drop overlay
-  const dropOverlay = document.createElement('div');
-  dropOverlay.className = 'drop-overlay';
+  const dropOverlay = mk('div', 'drop-overlay');
   dropOverlay.setAttribute('aria-hidden', 'true');
-
-  const dropCard = document.createElement('div');
-  dropCard.className = 'drop-overlay-card';
-
-  const dropTitle = document.createElement('p');
-  dropTitle.className = 'drop-overlay-title';
-  dropTitle.textContent = '放開以匯入 Markdown 檔案';
-
-  const dropSubtitle = document.createElement('p');
-  dropSubtitle.className = 'drop-overlay-subtitle';
-  dropSubtitle.textContent = '支援 .md、.markdown、.txt 格式';
-
-  dropCard.append(dropTitle, dropSubtitle);
-  dropOverlay.appendChild(dropCard);
+  dropOverlay.innerHTML = '<div class="drop-overlay-card"><p class="drop-overlay-title">放開以匯入 Markdown 檔案</p><p class="drop-overlay-subtitle">支援 .md、.markdown、.txt 格式</p></div>';
 
   let editor: EditorController;
+  const statusBar = createStatusBar(sourceMode);
+  const syncSourceUI = (on: boolean) => { sourceMode = on; storage.saveSourceMode(on); toolbar.setSourceMode(on); statusBar.setSourceMode(on); };
+  const toggleSource = () => { const next = !editor.isSourceMode(); editor.setSourceMode(next); syncSourceUI(next); };
 
-  const statusBar = createStatusBar(currentSourceMode);
-
-  const syncSourceModeUI = (enabled: boolean) => {
-    currentSourceMode = enabled;
-    saveSourceMode(enabled);
-    toolbar.setSourceMode(enabled);
-    statusBar.setSourceMode(enabled);
-  };
-
-  const applyDocument = (
-    filename: string,
-    content: string,
-    toastMessage?: string,
-    focusEditor = false,
-  ) => {
-    currentFilename = ensureMdExtension(filename);
-    editor.setContent(content);
-    toolbar.setFilename(currentFilename);
-    updateDocumentTitle(currentFilename);
-
-    const saved = saveContentImmediate(content);
-    saveFilename(currentFilename);
+  const applyDocument = (name: string, content: string, toast?: string, focus = false) => {
+    suppressChange = true;
+    try { editor.setContent(content); } finally { suppressChange = false; }
+    setFilename(name);
     statusBar.updateStats(computeStats(content));
-    statusBar.setSaveState(saved ? 'saved' : 'error');
-
-    if (focusEditor) {
-      editor.focus();
-    }
-    if (toastMessage) {
-      showToast(toastMessage);
-    }
+    statusBar.setSaveState(storage.saveContentImmediate(content) ? 'saved' : 'error');
+    if (focus) editor.focus();
+    if (toast) showToast(toast);
   };
-
   const handleExport = () => {
     const content = editor.getContent();
-    const saved = saveContentImmediate(content);
-    saveFilename(currentFilename);
-    statusBar.setSaveState(saved ? 'saved' : 'error');
-
-    const exportedName = exportFile(content, currentFilename);
-    if (exportedName !== currentFilename) {
-      currentFilename = exportedName;
-      toolbar.setFilename(currentFilename);
-      saveFilename(currentFilename);
-      updateDocumentTitle(currentFilename);
-    }
-    showToast(`已匯出 ${exportedName}`);
+    statusBar.setSaveState(storage.saveContentImmediate(content) ? 'saved' : 'error');
+    setFilename(exportFile(content, filename));
+    showToast(`已匯出 ${filename}`);
   };
 
-  const toolbar = createToolbar(
-    {
-      onNew: () => {
-        applyDocument(DEFAULT_FILENAME, '', '已建立新文件', true);
-      },
-      onImport: () => {
-        importFile(
-          ({ filename, content }) => {
-            applyDocument(filename, content, `已匯入 ${filename}`);
-          },
-          (error) => {
-            showToast(error.message);
-          },
-        );
-      },
-      onExport: () => {
-        handleExport();
-      },
-      onLoadSample: () => {
-        applyDocument(SAMPLE_FILENAME, SAMPLE_MARKDOWN, '已載入範例文件');
-      },
-      onToggleSource: () => {
-        const next = !editor.isSourceMode();
-        editor.setSourceMode(next);
-        syncSourceModeUI(next);
-      },
-      onToggleTheme: () => {
-        const next: ThemeMode = currentTheme === 'dark' ? 'light' : 'dark';
-        applyTheme(next);
-        saveTheme(next);
-        toolbar.setTheme(next);
-      },
-      onRename: (rawName: string) => {
-        const normalized = ensureMdExtension(rawName);
-        currentFilename = normalized;
-        toolbar.setFilename(normalized);
-        saveFilename(normalized);
-        updateDocumentTitle(normalized);
-      },
+  const toolbar = createToolbar({
+    onNew: () => applyDocument(DEFAULT_FILENAME, '', '已建立新文件', true),
+    onImport: () => importFile((f) => applyDocument(f.filename, f.content, `已匯入 ${f.filename}`), (e) => showToast(e.message)),
+    onExport: handleExport,
+    onLoadSample: () => applyDocument(SAMPLE_FILENAME, SAMPLE_MARKDOWN, '已載入範例文件'),
+    onToggleSource: toggleSource,
+    onToggleTheme: () => { const next: ThemeMode = theme === 'dark' ? 'light' : 'dark'; applyTheme(next); storage.saveTheme(next); toolbar.setTheme(next); },
+    onRename: setFilename,
+  }, { filename, sourceMode, theme });
+
+  const shell = mk('div', 'app-shell');
+  const workspace = mk('main', 'editor-workspace');
+  const container = mk('div', 'editor-container');
+  workspace.appendChild(container);
+  workspace.addEventListener('click', (e) => { if (e.target === workspace) editor.focus(); });
+  shell.append(toolbar.element, workspace, statusBar.element);
+  appRoot.replaceChildren(shell, dropOverlay, toastBox);
+
+  editor = createMarkdownEditor(container, initialContent, sourceMode, {
+    onChange: (content, stats) => {
+      if (suppressChange) return;
+      statusBar.updateStats(stats);
+      statusBar.setSaveState('saving');
+      storage.saveFilename(filename);
+      storage.saveContentDebounced(content, 400, (ok) => statusBar.setSaveState(ok ? 'saved' : 'error'));
     },
-    {
-      filename: currentFilename,
-      sourceMode: currentSourceMode,
-      theme: currentTheme,
-    },
-  );
-
-  // Build app shell
-  const shell = document.createElement('div');
-  shell.className = 'app-shell';
-
-  const workspace = document.createElement('main');
-  workspace.className = 'editor-workspace';
-
-  const editorContainer = document.createElement('div');
-  editorContainer.className = 'editor-container';
-  workspace.appendChild(editorContainer);
-
-  // Clicking blank paper margin focuses the editor
-  workspace.addEventListener('click', (event) => {
-    if (event.target === workspace) {
-      editor.focus();
-    }
+    onSaveShortcut: handleExport,
+    onSourceModeChange: syncSourceUI,
   });
 
-  shell.append(toolbar.element, workspace, statusBar.element);
-  appRoot.replaceChildren(shell, dropOverlay, toastContainer);
-
-  editor = createMarkdownEditor(
-    editorContainer,
-    initialContent,
-    currentSourceMode,
-    {
-      onChange: (content, stats) => {
-        statusBar.updateStats(stats);
-        statusBar.setSaveState('saving');
-        saveFilename(currentFilename);
-        saveContentDebounced(content, 400, (saved) => {
-          statusBar.setSaveState(saved ? 'saved' : 'error');
-        });
-      },
-      onSaveShortcut: () => {
-        handleExport();
-      },
-      onSourceModeChange: (enabled) => {
-        syncSourceModeUI(enabled);
-      },
-    },
-  );
-
-  // Initial stats & status
   statusBar.updateStats(computeStats(initialContent));
   statusBar.setSaveState('saved');
 
-  // Drag-and-drop import anywhere on the page
   setupDragAndDrop(document.body, {
-    onDragStateChange: (isDragging) => {
-      dropOverlay.classList.toggle('is-visible', isDragging);
-      dropOverlay.setAttribute('aria-hidden', isDragging ? 'false' : 'true');
-    },
-    onFileDrop: ({ filename, content }) => {
-      applyDocument(filename, content, `已匯入 ${filename}`);
-    },
-    onError: (error) => {
-      showToast(error.message);
-    },
+    onDragStateChange: (on) => { dropOverlay.classList.toggle('is-visible', on); dropOverlay.setAttribute('aria-hidden', String(!on)); },
+    onFileDrop: (f) => applyDocument(f.filename, f.content, `已匯入 ${f.filename}`),
+    onError: (e) => showToast(e.message),
   });
-
-  // Global keyboard shortcuts (fallback when focus is outside CodeMirror)
-  window.addEventListener('keydown', (event) => {
-    const isMod = event.metaKey || event.ctrlKey;
-    if (!isMod || event.altKey) return;
-
-    const key = event.key.toLowerCase();
-    if (key === 's' && !event.shiftKey) {
-      if (event.defaultPrevented) return;
-      event.preventDefault();
-      handleExport();
-      return;
-    }
-
-    if (key === '/' && !event.defaultPrevented) {
-      event.preventDefault();
-      const next = !editor.isSourceMode();
-      editor.setSourceMode(next);
-      syncSourceModeUI(next);
-    }
+  window.addEventListener('keydown', (e) => {
+    if (!(e.metaKey || e.ctrlKey) || e.altKey || e.defaultPrevented) return;
+    const key = e.key.toLowerCase();
+    if (key === 's' && !e.shiftKey) { e.preventDefault(); handleExport(); }
+    else if (key === '/') { e.preventDefault(); toggleSource(); }
   });
-
-  // Flush pending debounced save before unload or tab hide
-  window.addEventListener('beforeunload', () => {
-    flushPendingContentSave();
-  });
-
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'hidden') {
-      flushPendingContentSave();
-    }
-  });
+  window.addEventListener('beforeunload', () => { storage.flushPendingContentSave(); });
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') storage.flushPendingContentSave(); });
 }
 
 mountApp();

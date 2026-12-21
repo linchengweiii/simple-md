@@ -1,11 +1,5 @@
 export type ThemeMode = 'light' | 'dark';
-
-export interface EditorStats {
-  words: number;
-  chars: number;
-  lines: number;
-}
-
+export interface EditorStats { words: number; chars: number; lines: number; }
 export interface EditorController {
   getContent(): string;
   setContent(md: string): void;
@@ -14,12 +8,10 @@ export interface EditorController {
   focus(): void;
   destroy(): void;
 }
-
 export interface EditorCallbacks {
   onChange: (content: string, stats: EditorStats) => void;
   onSaveShortcut?: () => void;
 }
-
 export interface ToolbarActions {
   onNew: () => void;
   onImport: () => void;

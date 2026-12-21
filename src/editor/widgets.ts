@@ -1,522 +1,263 @@
 import { EditorView, WidgetType } from '@codemirror/view';
 
-/**
- * Unordered list bullet widget (replaces `-`, `*`, `+` when line is inactive).
- */
-export class BulletWidget extends WidgetType {
-  readonly depth: number;
+export const isSafeUrl = (url: string): boolean => /^(https?:\/\/|mailto:|\/|#)/i.test(url.trim());
 
-  constructor(depth: number) {
-    super();
-    this.depth = depth;
-  }
+const focusAt = (view: EditorView, pos: number) => {
+  view.dispatch({ selection: { anchor: pos } });
+  view.focus();
+};
 
-  eq(other: BulletWidget): boolean {
-    return this.depth === other.depth;
-  }
+const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string): HTMLElementTagNameMap[K] => {
+  const node = document.createElement(tag);
+  if (cls) node.className = cls;
+  if (text !== undefined) node.textContent = text;
+  return node;
+};
 
-  toDOM(): HTMLElement {
-    const span = document.createElement('span');
-    span.className = 'cm-md-list-bullet';
-    const symbols = ['•', '◦', '▪'];
-    span.textContent = symbols[Math.min(this.depth, symbols.length - 1)];
-    span.setAttribute('aria-hidden', 'true');
-    return span;
-  }
-
-  ignoreEvent(): boolean {
-    return false;
-  }
+class SimpleWidget extends WidgetType {
+  constructor(readonly key: string, readonly render: (view: EditorView) => HTMLElement, readonly interactive = true) { super(); }
+  eq(o: SimpleWidget) { return this.key === o.key; }
+  toDOM(view: EditorView) { return this.render(view); }
+  ignoreEvent() { return this.interactive; }
 }
 
-/**
- * Interactive task list checkbox widget (`- [ ]` / `- [x]`).
- * Clicking toggles `[ ]` <-> `[x]` directly in the CodeMirror document
- * without moving the cursor onto the line or breaking live preview.
- */
-export class TaskCheckboxWidget extends WidgetType {
-  readonly checked: boolean;
-  readonly markerPos: number;
+export const bulletWidget = (depth: number) =>
+  new SimpleWidget(`b:${depth}`, () => {
+    const s = el('span', 'cm-md-list-bullet', ['•', '◦', '▪'][Math.min(depth, 2)]);
+    s.setAttribute('aria-hidden', 'true');
+    return s;
+  }, false);
 
-  constructor(checked: boolean, markerPos: number) {
-    super();
-    this.checked = checked;
-    this.markerPos = markerPos;
-  }
+export const hrWidget = (pos: number) =>
+  new SimpleWidget(`hr:${pos}`, (view) => {
+    const w = el('span', 'cm-md-hr-widget');
+    w.title = '點擊編輯分隔線';
+    w.appendChild(el('hr', 'cm-md-hr'));
+    w.onmousedown = (e) => { e.preventDefault(); focusAt(view, pos); };
+    return w;
+  });
 
-  eq(other: TaskCheckboxWidget): boolean {
-    return this.checked === other.checked && this.markerPos === other.markerPos;
-  }
+export const linkIconWidget = (url: string) =>
+  new SimpleWidget(`lk:${url}`, () => {
+    const b = el('span', 'cm-md-link-icon', '↗');
+    b.title = `開啟連結：${url}`;
+    b.setAttribute('role', 'link');
+    b.onmousedown = (e) => { e.preventDefault(); e.stopPropagation(); if (isSafeUrl(url)) window.open(url, '_blank', 'noopener,noreferrer'); };
+    return b;
+  });
 
-  toDOM(view: EditorView): HTMLElement {
-    const wrap = document.createElement('span');
-    wrap.className = 'cm-md-task-checkbox-wrap';
+export const codeLangBadgeWidget = (lang: string, pos: number) =>
+  new SimpleWidget(`cl:${lang}:${pos}`, (view) => {
+    const b = el('span', 'cm-md-code-lang-badge', lang || 'code');
+    b.title = '點擊編輯程式碼區塊';
+    b.onmousedown = (e) => { e.preventDefault(); focusAt(view, pos); };
+    return b;
+  });
 
-    const input = document.createElement('input');
-    input.type = 'checkbox';
-    input.className = 'cm-md-task-checkbox';
-    input.checked = this.checked;
-    input.setAttribute('aria-label', this.checked ? '已完成項目' : '未完成項目');
-
-    // Prevent CodeMirror from moving cursor into the line on mousedown
-    const handleMouseDown = (e: MouseEvent) => {
-      e.preventDefault();
-      e.stopPropagation();
-      const nextChecked = !this.checked;
-      const currentSlice = view.state.doc.sliceString(this.markerPos, this.markerPos + 3);
-      if (currentSlice === '[ ]' || currentSlice === '[x]' || currentSlice === '[X]') {
-        view.dispatch({
-          changes: {
-            from: this.markerPos,
-            to: this.markerPos + 3,
-            insert: nextChecked ? '[x]' : '[ ]',
-          },
-        });
+export const taskCheckboxWidget = (checked: boolean, markerPos: number) =>
+  new SimpleWidget(`cb:${checked}:${markerPos}`, (view) => {
+    const wrap = el('span', 'cm-md-task-checkbox-wrap');
+    const cb = el('input', 'cm-md-task-checkbox');
+    cb.type = 'checkbox';
+    cb.checked = checked;
+    cb.setAttribute('aria-label', checked ? '已完成項目' : '未完成項目');
+    cb.onmousedown = (e) => {
+      e.preventDefault(); e.stopPropagation();
+      if (/^\[[ xX]\]$/.test(view.state.doc.sliceString(markerPos, markerPos + 3))) {
+        view.dispatch({ changes: { from: markerPos, to: markerPos + 3, insert: checked ? '[ ]' : '[x]' } });
       }
     };
-
-    input.addEventListener('mousedown', handleMouseDown);
-    input.addEventListener('click', (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-    });
-
-    wrap.appendChild(input);
+    cb.onclick = (e) => { e.preventDefault(); e.stopPropagation(); };
+    wrap.appendChild(cb);
     return wrap;
-  }
+  });
 
-  ignoreEvent(): boolean {
-    return true;
-  }
-}
-
-/**
- * Horizontal rule widget (`---`, `***`, `___`).
- * Clicking moves cursor to the source line to reveal raw markdown.
- */
-export class HrWidget extends WidgetType {
-  readonly pos: number;
-
-  constructor(pos: number) {
-    super();
-    this.pos = pos;
-  }
-
-  eq(other: HrWidget): boolean {
-    return this.pos === other.pos;
-  }
-
-  toDOM(view: EditorView): HTMLElement {
-    const wrap = document.createElement('span');
-    wrap.className = 'cm-md-hr-widget';
-    wrap.title = '點擊編輯分隔線';
-
-    const hr = document.createElement('hr');
-    hr.className = 'cm-md-hr';
-    wrap.appendChild(hr);
-
-    wrap.addEventListener('mousedown', (e) => {
-      e.preventDefault();
-      view.dispatch({
-        selection: { anchor: this.pos },
-      });
-      view.focus();
-    });
-
-    return wrap;
-  }
-
-  ignoreEvent(): boolean {
-    return true;
-  }
-}
-
-/**
- * External link icon widget displayed after rendered link text.
- * Plain click opens the URL in a new tab.
- */
-export class LinkIconWidget extends WidgetType {
-  readonly url: string;
-
-  constructor(url: string) {
-    super();
-    this.url = url;
-  }
-
-  eq(other: LinkIconWidget): boolean {
-    return this.url === other.url;
-  }
-
-  toDOM(): HTMLElement {
-    const btn = document.createElement('span');
-    btn.className = 'cm-md-link-icon';
-    btn.textContent = '↗';
-    btn.title = `開啟連結：${this.url}`;
-    btn.setAttribute('role', 'link');
-    btn.setAttribute('aria-label', `開啟連結 ${this.url}`);
-
-    btn.addEventListener('mousedown', (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      if (isSafeUrl(this.url)) {
-        window.open(this.url, '_blank', 'noopener,noreferrer');
-      }
-    });
-
-    return btn;
-  }
-
-  ignoreEvent(): boolean {
-    return true;
-  }
-}
-
-/**
- * Image widget (`![alt](url)`).
- * Renders an actual `<img>` with caption and graceful error fallback.
- * Clicking moves cursor to the image syntax to reveal `![alt](url)` for editing.
- */
-export class ImageWidget extends WidgetType {
-  readonly url: string;
-  readonly alt: string;
-  readonly pos: number;
-  readonly standalone: boolean;
-
-  constructor(url: string, alt: string, pos: number, standalone: boolean) {
-    super();
-    this.url = url;
-    this.alt = alt;
-    this.pos = pos;
-    this.standalone = standalone;
-  }
-
-  eq(other: ImageWidget): boolean {
-    return (
-      this.url === other.url &&
-      this.alt === other.alt &&
-      this.pos === other.pos &&
-      this.standalone === other.standalone
-    );
-  }
-
-  toDOM(view: EditorView): HTMLElement {
-    const container = document.createElement(this.standalone ? 'div' : 'span');
-    container.className = 'cm-md-image-widget';
-    container.title = '點擊檢視或編輯圖片語法';
-
-    const img = document.createElement('img');
-    img.className = 'cm-md-image';
-    img.src = this.url;
-    img.alt = this.alt;
-    img.loading = 'lazy';
-
-    img.addEventListener('error', () => {
+export const imageWidget = (url: string, alt: string, pos: number, standalone: boolean) =>
+  new SimpleWidget(`img:${url}:${alt}:${pos}:${standalone}`, (view) => {
+    const box = el(standalone ? 'div' : 'span', 'cm-md-image-widget');
+    box.title = '點擊檢視或編輯圖片語法';
+    const img = el('img', 'cm-md-image');
+    img.src = url; img.alt = alt; img.loading = 'lazy';
+    img.onerror = () => {
       img.remove();
-      const fallback = document.createElement('div');
-      fallback.className = 'cm-md-image-fallback';
-      fallback.textContent = this.alt
-        ? `圖片無法載入：${this.alt} (${this.url})`
-        : `圖片無法載入：${this.url}`;
-      container.prepend(fallback);
-    });
-
-    container.appendChild(img);
-
-    if (this.standalone && this.alt) {
-      const caption = document.createElement('div');
-      caption.className = 'cm-md-image-caption';
-      caption.textContent = this.alt;
-      container.appendChild(caption);
-    }
-
-    container.addEventListener('mousedown', (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      view.dispatch({
-        selection: { anchor: this.pos },
-      });
-      view.focus();
-    });
-
-    return container;
-  }
-
-  ignoreEvent(): boolean {
-    return true;
-  }
-}
-
-/**
- * Language badge widget replacing the opening ```lang fence line when inactive.
- */
-export class CodeLangBadgeWidget extends WidgetType {
-  readonly lang: string;
-  readonly pos: number;
-
-  constructor(lang: string, pos: number) {
-    super();
-    this.lang = lang;
-    this.pos = pos;
-  }
-
-  eq(other: CodeLangBadgeWidget): boolean {
-    return this.lang === other.lang && this.pos === other.pos;
-  }
-
-  toDOM(view: EditorView): HTMLElement {
-    const badge = document.createElement('span');
-    badge.className = 'cm-md-code-lang-badge';
-    badge.textContent = this.lang || 'code';
-    badge.title = '點擊編輯程式碼區塊';
-
-    badge.addEventListener('mousedown', (e) => {
-      e.preventDefault();
-      view.dispatch({
-        selection: { anchor: this.pos },
-      });
-      view.focus();
-    });
-
-    return badge;
-  }
-
-  ignoreEvent(): boolean {
-    return true;
-  }
-}
+      box.prepend(el('div', 'cm-md-image-fallback', `圖片無法載入：${alt ? `${alt} (${url})` : url}`));
+    };
+    box.appendChild(img);
+    if (standalone && alt) box.appendChild(el('div', 'cm-md-image-caption', alt));
+    box.onmousedown = (e) => { e.preventDefault(); e.stopPropagation(); focusAt(view, pos); };
+    return box;
+  });
 
 type CellAlign = 'left' | 'center' | 'right' | null;
-
-interface ParsedTable {
-  headers: string[];
-  alignments: CellAlign[];
-  rows: string[][];
-}
+interface TableData { headers: string[]; alignments: CellAlign[]; rows: string[][]; }
+interface TableHost extends HTMLDivElement { __range?: { from: number; to: number; raw: string }; __cleanup?: () => void; }
 
 function splitTableRow(line: string): string[] {
-  let trimmed = line.trim();
-  if (trimmed.startsWith('|')) trimmed = trimmed.slice(1);
-  if (trimmed.endsWith('|') && !trimmed.endsWith('\\|')) trimmed = trimmed.slice(0, -1);
-
+  const s = line.trim().replace(/^\|/, '').replace(/(?<!\\)\|$/, '');
   const cells: string[] = [];
-  let current = '';
-  for (let i = 0; i < trimmed.length; i++) {
-    if (trimmed[i] === '\\' && trimmed[i + 1] === '|') {
-      current += '|';
-      i++;
-    } else if (trimmed[i] === '|') {
-      cells.push(current.trim());
-      current = '';
-    } else {
-      current += trimmed[i];
-    }
+  let cur = '', inCode = false;
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (ch === '\\' && s[i + 1] === '|' && !inCode) { cur += '|'; i++; }
+    else if (ch === '`') { inCode = !inCode; cur += ch; }
+    else if (ch === '|' && !inCode) { cells.push(cur.trim()); cur = ''; }
+    else cur += ch;
   }
-  cells.push(current.trim());
-  return cells;
+  return [...cells, cur.trim()];
 }
 
-function parseAlignments(delimiterLine: string): CellAlign[] {
-  return splitTableRow(delimiterLine).map((cell) => {
-    const c = cell.trim();
-    const left = c.startsWith(':');
-    const right = c.endsWith(':');
-    if (left && right) return 'center';
-    if (right) return 'right';
-    if (left) return 'left';
-    return null;
-  });
-}
-
-function parseMarkdownTable(raw: string): ParsedTable | null {
-  const lines = raw
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter((l) => l.length > 0);
+function parseTable(raw: string): TableData | null {
+  const lines = raw.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
   if (lines.length < 2) return null;
-
   const headers = splitTableRow(lines[0]);
-  const alignments = parseAlignments(lines[1]);
-  const rows = lines.slice(2).map(splitTableRow);
-  return { headers, alignments, rows };
-}
-
-/**
- * Safely renders basic inline markdown (`code`, **bold**, *italic*, ~~strike~~, [text](url))
- * into DOM nodes without using innerHTML.
- */
-function appendInlineMarkdown(parent: HTMLElement, text: string): void {
-  const pattern =
-    /(`[^`]+`|\*\*\*[^*]+\*\*\*|\*\*[^*]+\*\*|__[^_]+__|~~[^~]+~~|\*[^*]+\*|_[^_]+_|\[[^\]]+\]\([^)]+\))/g;
-  let lastIndex = 0;
-  let match: RegExpExecArray | null;
-
-  while ((match = pattern.exec(text)) !== null) {
-    if (match.index > lastIndex) {
-      parent.appendChild(document.createTextNode(text.slice(lastIndex, match.index)));
-    }
-    const token = match[0];
-    if (token.startsWith('`') && token.endsWith('`')) {
-      const code = document.createElement('code');
-      code.className = 'cm-md-inline-code';
-      code.textContent = token.slice(1, -1);
-      parent.appendChild(code);
-    } else if (token.startsWith('***') && token.endsWith('***')) {
-      const strong = document.createElement('strong');
-      const em = document.createElement('em');
-      em.textContent = token.slice(3, -3);
-      strong.appendChild(em);
-      parent.appendChild(strong);
-    } else if (
-      (token.startsWith('**') && token.endsWith('**')) ||
-      (token.startsWith('__') && token.endsWith('__'))
-    ) {
-      const strong = document.createElement('strong');
-      strong.textContent = token.slice(2, -2);
-      parent.appendChild(strong);
-    } else if (token.startsWith('~~') && token.endsWith('~~')) {
-      const del = document.createElement('del');
-      del.textContent = token.slice(2, -2);
-      parent.appendChild(del);
-    } else if (
-      (token.startsWith('*') && token.endsWith('*')) ||
-      (token.startsWith('_') && token.endsWith('_'))
-    ) {
-      const em = document.createElement('em');
-      em.textContent = token.slice(1, -1);
-      parent.appendChild(em);
-    } else if (token.startsWith('[')) {
-      const linkMatch = token.match(/^\[([^\]]+)\]\(([^)]+)\)$/);
-      if (linkMatch) {
-        const a = document.createElement('a');
-        a.className = 'cm-md-link';
-        a.textContent = linkMatch[1];
-        if (isSafeUrl(linkMatch[2])) {
-          a.href = linkMatch[2];
-          a.target = '_blank';
-          a.rel = 'noopener noreferrer';
-        }
-        a.addEventListener('mousedown', (e) => {
-          if (e.metaKey || e.ctrlKey) {
-            e.stopPropagation();
-          }
-        });
-        parent.appendChild(a);
-      } else {
-        parent.appendChild(document.createTextNode(token));
-      }
-    }
-    lastIndex = pattern.lastIndex;
-  }
-
-  if (lastIndex < text.length) {
-    parent.appendChild(document.createTextNode(text.slice(lastIndex)));
-  }
-}
-
-/**
- * Rendered GFM Table widget.
- * Replaces the markdown table block when cursor is outside.
- * Clicking any row moves the cursor to that row's source line for editing.
- */
-export class TableWidget extends WidgetType {
-  readonly raw: string;
-  readonly from: number;
-
-  constructor(raw: string, from: number) {
-    super();
-    this.raw = raw;
-    this.from = from;
-  }
-
-  eq(other: TableWidget): boolean {
-    return this.raw === other.raw && this.from === other.from;
-  }
-
-  toDOM(view: EditorView): HTMLElement {
-    const wrapper = document.createElement('div');
-    wrapper.className = 'cm-md-table-widget';
-    wrapper.title = '點擊編輯表格原始碼';
-
-    const parsed = parseMarkdownTable(this.raw);
-    if (!parsed) {
-      const pre = document.createElement('pre');
-      pre.textContent = this.raw;
-      wrapper.appendChild(pre);
-      return wrapper;
-    }
-
-    const table = document.createElement('table');
-    table.className = 'cm-md-table';
-
-    const thead = document.createElement('thead');
-    const headRow = document.createElement('tr');
-    headRow.dataset.lineOffset = '0';
-    parsed.headers.forEach((cell, idx) => {
-      const th = document.createElement('th');
-      const align = parsed.alignments[idx];
-      if (align) th.style.textAlign = align;
-      appendInlineMarkdown(th, cell);
-      headRow.appendChild(th);
-    });
-    thead.appendChild(headRow);
-    table.appendChild(thead);
-
-    if (parsed.rows.length > 0) {
-      const tbody = document.createElement('tbody');
-      parsed.rows.forEach((row, rowIdx) => {
-        const tr = document.createElement('tr');
-        // Header is line 0, delimiter is line 1, body starts at line 2
-        tr.dataset.lineOffset = String(rowIdx + 2);
-        const colCount = Math.max(parsed.headers.length, row.length);
-        for (let colIdx = 0; colIdx < colCount; colIdx++) {
-          const td = document.createElement('td');
-          const align = parsed.alignments[colIdx];
-          if (align) td.style.textAlign = align;
-          appendInlineMarkdown(td, row[colIdx] ?? '');
-          tr.appendChild(td);
-        }
-        tbody.appendChild(tr);
-      });
-      table.appendChild(tbody);
-    }
-
-    wrapper.appendChild(table);
-
-    wrapper.addEventListener('mousedown', (e) => {
-      const target = e.target as HTMLElement | null;
-      if (target?.tagName === 'A' && (e.metaKey || e.ctrlKey)) {
-        return;
-      }
-      e.preventDefault();
-      e.stopPropagation();
-
-      const tr = target?.closest('tr') as HTMLTableRowElement | null;
-      const lineOffset = tr?.dataset.lineOffset ? Number.parseInt(tr.dataset.lineOffset, 10) : 0;
-      const startLine = view.state.doc.lineAt(this.from);
-      const targetLineNum = Math.min(startLine.number + lineOffset, view.state.doc.lines);
-      const targetLine = view.state.doc.line(targetLineNum);
-
-      view.dispatch({
-        selection: { anchor: targetLine.from },
-      });
-      view.focus();
-    });
-
-    return wrapper;
-  }
-
-  ignoreEvent(): boolean {
-    return true;
-  }
-}
-
-export function isSafeUrl(url: string): boolean {
-  const trimmed = url.trim().toLowerCase();
-  return (
-    trimmed.startsWith('http://') ||
-    trimmed.startsWith('https://') ||
-    trimmed.startsWith('mailto:') ||
-    trimmed.startsWith('/') ||
-    trimmed.startsWith('#')
+  const alignments: CellAlign[] = splitTableRow(lines[1]).map((c) =>
+    c.startsWith(':') && c.endsWith(':') ? 'center' : c.endsWith(':') ? 'right' : c.startsWith(':') ? 'left' : null,
   );
+  const rows = lines.slice(2).map(splitTableRow);
+  const cols = Math.max(headers.length, alignments.length, ...rows.map((r) => r.length));
+  return {
+    headers: Array.from({ length: cols }, (_, i) => headers[i] ?? ''),
+    alignments: Array.from({ length: cols }, (_, i) => alignments[i] ?? null),
+    rows: rows.map((r) => Array.from({ length: cols }, (_, i) => r[i] ?? '')),
+  };
+}
+
+function serializeTable(data: TableData): string {
+  const esc = (text: string) => {
+    const clean = text.replace(/\r?\n/g, ' ').trim();
+    let out = '', inCode = false;
+    for (let i = 0; i < clean.length; i++) {
+      const ch = clean[i];
+      if (ch === '`') { inCode = !inCode; out += ch; }
+      else out += ch === '|' && !inCode && clean[i - 1] !== '\\' ? '\\|' : ch;
+    }
+    return out;
+  };
+  const tok = (a: CellAlign) => (a === 'center' ? ':---:' : a === 'right' ? '---:' : a === 'left' ? ':---' : '---');
+  const fmt = (cells: string[]) => `| ${cells.map(esc).join(' | ')} |`;
+  return [fmt(data.headers), `| ${data.alignments.map(tok).join(' | ')} |`, ...data.rows.map(fmt)].join('\n');
+}
+
+function renderInline(parent: HTMLElement, text: string): void {
+  parent.textContent = '';
+  const re = /(`[^`]+`|\*\*\*[^*]+\*\*\*|\*\*[^*]+\*\*|(?<!\w)__[^_]+__(?!\w)|~~[^~]+~~|\*[^*]+\*|(?<!\w)_[^_]+_(?!\w)|\[[^\]]+\]\([^)]+\))/g;
+  let last = 0;
+  for (let m = re.exec(text); m; m = re.exec(text)) {
+    if (m.index > last) parent.appendChild(document.createTextNode(text.slice(last, m.index)));
+    const tok = m[0];
+    if (tok.startsWith('`')) parent.appendChild(el('code', 'cm-md-inline-code', tok.slice(1, -1)));
+    else if (tok.startsWith('***')) { const s = el('strong'); s.appendChild(el('em', undefined, tok.slice(3, -3))); parent.appendChild(s); }
+    else if (tok.startsWith('**') || tok.startsWith('__')) parent.appendChild(el('strong', undefined, tok.slice(2, -2)));
+    else if (tok.startsWith('~~')) parent.appendChild(el('del', undefined, tok.slice(2, -2)));
+    else if (tok.startsWith('*') || tok.startsWith('_')) parent.appendChild(el('em', undefined, tok.slice(1, -1)));
+    else {
+      const lm = tok.match(/^\[([^\]]+)\]\(([^)]+)\)$/);
+      if (lm && isSafeUrl(lm[2])) {
+        const a = el('a', 'cm-md-link', lm[1]);
+        a.href = lm[2]; a.target = '_blank'; a.rel = 'noopener noreferrer';
+        parent.appendChild(a);
+      } else parent.appendChild(document.createTextNode(lm ? lm[1] : tok));
+    }
+    last = re.lastIndex;
+  }
+  if (last < text.length) parent.appendChild(document.createTextNode(text.slice(last)));
+}
+
+export class TableWidget extends WidgetType {
+  constructor(readonly raw: string, readonly from: number, readonly to: number) { super(); }
+  eq(o: TableWidget) { return this.raw === o.raw && this.from === o.from && this.to === o.to; }
+  updateDOM(dom: HTMLElement) {
+    const host = dom as TableHost;
+    host.__range = { from: this.from, to: this.to, raw: this.raw };
+    return host.contains(document.activeElement);
+  }
+  destroy(dom: HTMLElement) { (dom as TableHost).__cleanup?.(); }
+  ignoreEvent() { return true; }
+
+  toDOM(view: EditorView) {
+    const host = el('div', 'cm-md-table-widget') as TableHost;
+    host.__range = { from: this.from, to: this.to, raw: this.raw };
+    const data = parseTable(this.raw);
+    if (!data) { host.appendChild(el('pre', undefined, this.raw)); return host; }
+
+    let timer: number | undefined, dirty = false, composing = false;
+    const commit = () => {
+      if (timer !== undefined) { window.clearTimeout(timer); timer = undefined; }
+      if (!dirty || !host.__range) return;
+      dirty = false;
+      const next = serializeTable(data);
+      if (next === host.__range.raw) return;
+      const { from, to } = host.__range;
+      host.__range = { from, to: from + next.length, raw: next };
+      view.dispatch({ changes: { from, to, insert: next } });
+    };
+    const schedule = () => { dirty = true; if (timer !== undefined) window.clearTimeout(timer); timer = window.setTimeout(commit, 250); };
+    window.addEventListener('beforeunload', commit);
+    host.__cleanup = () => { if (timer !== undefined) window.clearTimeout(timer); window.removeEventListener('beforeunload', commit); };
+
+    const getVal = (r: number, c: number) => (r === 0 ? data.headers[c] : data.rows[r - 1][c]) ?? '';
+    const setVal = (r: number, c: number, v: string) => { if (r === 0) data.headers[c] = v; else data.rows[r - 1][c] = v; };
+    const table = el('table', 'cm-md-table');
+    const focusCell = (r: number, c: number) => {
+      const target = table.querySelector(`[data-row="${r}"][data-col="${c}"]`) as HTMLElement | null;
+      if (!target) return;
+      target.focus();
+      const sel = window.getSelection();
+      if (sel) { const rng = document.createRange(); rng.selectNodeContents(target); rng.collapse(false); sel.removeAllRanges(); sel.addRange(rng); }
+    };
+
+    const flush = (r: number, c: number, cell: HTMLElement) => { setVal(r, c, cell.textContent ?? ''); dirty = true; commit(); };
+    const addRow = () => { commit(); data.rows.push(Array(data.headers.length).fill('')); dirty = true; commit(); rebuild(); focusCell(data.rows.length, 0); };
+
+    const rebuild = () => {
+      table.textContent = '';
+      const totalRows = 1 + data.rows.length, totalCols = data.headers.length;
+      const makeCell = (tag: 'th' | 'td', r: number, c: number) => {
+        const cell = el(tag);
+        cell.contentEditable = 'true'; cell.spellcheck = false;
+        cell.dataset.row = String(r); cell.dataset.col = String(c);
+        if (data.alignments[c]) cell.style.textAlign = data.alignments[c]!;
+        renderInline(cell, getVal(r, c));
+        cell.onfocus = () => { cell.textContent = getVal(r, c); };
+        cell.addEventListener('compositionstart', () => { composing = true; });
+        cell.addEventListener('compositionend', () => { composing = false; setVal(r, c, cell.textContent ?? ''); schedule(); });
+        cell.oninput = () => { if (!composing) { setVal(r, c, cell.textContent ?? ''); schedule(); } };
+        cell.onblur = () => { flush(r, c, cell); renderInline(cell, getVal(r, c)); };
+        cell.onkeydown = (e) => {
+          if (composing || e.isComposing) return;
+          if (e.key === 'Tab') {
+            e.preventDefault(); flush(r, c, cell);
+            const idx = r * totalCols + c + (e.shiftKey ? -1 : 1);
+            if (idx >= totalRows * totalCols) addRow();
+            else if (idx >= 0) focusCell(Math.floor(idx / totalCols), idx % totalCols);
+          } else if (e.key === 'Enter' && !e.shiftKey) {
+            e.preventDefault(); flush(r, c, cell);
+            if (r + 1 < totalRows) focusCell(r + 1, c);
+            else { cell.blur(); focusAt(view, Math.min((host.__range?.to ?? this.to) + 1, view.state.doc.length)); }
+          }
+        };
+        return cell;
+      };
+      const thead = el('thead'), htr = el('tr');
+      data.headers.forEach((_, c) => htr.appendChild(makeCell('th', 0, c)));
+      thead.appendChild(htr);
+      const tbody = el('tbody');
+      data.rows.forEach((_, ri) => { const tr = el('tr'); for (let c = 0; c < totalCols; c++) tr.appendChild(makeCell('td', ri + 1, c)); tbody.appendChild(tr); });
+      table.append(thead, tbody);
+    };
+
+    const bar = el('div', 'cm-md-table-bar');
+    const addBtn = (label: string, title: string, fn: () => void) => {
+      const b = el('button', 'cm-md-table-btn', label);
+      b.type = 'button'; b.title = title;
+      b.onmousedown = (e) => { e.preventDefault(); e.stopPropagation(); fn(); };
+      bar.appendChild(b);
+    };
+    addBtn('+ 列', '新增一列', addRow);
+    addBtn('+ 欄', '新增一欄', () => { commit(); data.headers.push(''); data.alignments.push(null); data.rows.forEach((r) => r.push('')); dirty = true; commit(); rebuild(); focusCell(0, data.headers.length - 1); });
+    addBtn('原始碼', '切換編輯表格 Markdown 原始碼', () => { commit(); (document.activeElement as HTMLElement | null)?.blur(); focusAt(view, host.__range?.from ?? this.from); });
+    rebuild();
+    host.append(bar, table);
+    return host;
+  }
 }
