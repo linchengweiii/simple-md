@@ -71,6 +71,7 @@ function mountApp(): void {
     onImport: () => importFile((f) => applyDocument(f.filename, f.content, `已匯入 ${f.filename}`), (e) => showToast(e.message)),
     onExport: handleExport,
     onLoadSample: () => applyDocument(SAMPLE_FILENAME, SAMPLE_MARKDOWN, '已載入範例文件'),
+    onInsertTable: (rows, cols) => editor.insertTable(rows, cols),
     onToggleSource: toggleSource,
     onToggleTheme: () => { const next: ThemeMode = theme === 'dark' ? 'light' : 'dark'; applyTheme(next); storage.saveTheme(next); toolbar.setTheme(next); },
     onRename: setFilename,

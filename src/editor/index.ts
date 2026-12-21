@@ -74,6 +74,37 @@ export function createMarkdownEditor(
     }),
   });
 
+  const insertTable = (rows = 3, cols = 3) => {
+    const r = Math.max(2, rows), c = Math.max(1, cols);
+    const rowLine = `| ${Array(c).fill('').join(' | ')} |`;
+    const sepLine = `| ${Array(c).fill('---').join(' | ')} |`;
+    const tableMd = [rowLine, sepLine, ...Array(r - 1).fill(rowLine)].join('\n');
+    const doc = view.state.doc;
+    const head = view.state.selection.main.head;
+    const line = doc.lineAt(head);
+    const insertAt = line.text.trim() === '' ? line.from : line.to;
+    const prefix = insertAt === 0 ? '' : line.text.trim() === '' ? (line.number > 1 && doc.line(line.number - 1).text.trim() !== '' ? '\n' : '') : '\n\n';
+    const nextChar = doc.sliceString(insertAt, insertAt + 1);
+    const suffix = nextChar === '\n' ? '\n' : '\n\n';
+    const tableStart = insertAt + prefix.length;
+    const afterTable = tableStart + tableMd.length + 1;
+    const isSource = view.state.field(sourceField);
+
+    view.dispatch({
+      changes: { from: insertAt, to: insertAt, insert: prefix + tableMd + suffix },
+      selection: { anchor: isSource ? tableStart + 2 : Math.min(afterTable, doc.length + prefix.length + tableMd.length + suffix.length) },
+    });
+
+    if (isSource) {
+      view.focus();
+      return;
+    }
+    requestAnimationFrame(() => {
+      const cell = view.dom.querySelector(`.cm-md-table-widget[data-table-from="${tableStart}"] [data-row="0"][data-col="0"]`) as HTMLElement | null;
+      cell?.focus();
+    });
+  };
+
   return {
     getContent: () => view.state.doc.toString(),
     setContent: (md: string) => {
@@ -82,6 +113,7 @@ export function createMarkdownEditor(
     setSourceMode,
     isSourceMode: () => view.state.field(sourceField),
     focus: () => view.focus(),
+    insertTable,
     destroy: () => view.destroy(),
   };
 }

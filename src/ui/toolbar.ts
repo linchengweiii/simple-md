@@ -22,6 +22,7 @@ const ICONS = {
   importFile: svg('<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/>'),
   exportFile: svg('<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>'),
   sample: svg('<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>'),
+  table: svg('<rect x="3" y="4" width="18" height="16" rx="2"/><line x1="3" y1="10" x2="21" y2="10"/><line x1="3" y1="15" x2="21" y2="15"/><line x1="9" y1="4" x2="9" y2="20"/><line x1="15" y1="4" x2="15" y2="20"/>'),
   sourceMode: svg('<polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/>'),
   sun: svg('<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32 1.41-1.41"/>'),
   moon: svg('<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>'),
@@ -37,6 +38,65 @@ function makeBtn(id: string, title: string, icon: string, onClick: () => void, l
   btn.innerHTML = label ? `${icon}<span class="toolbar-btn-label">${label}</span>` : icon;
   btn.addEventListener('click', onClick);
   return btn;
+}
+
+function createTablePicker(onPick: (rows: number, cols: number) => void): HTMLElement {
+  const wrap = Object.assign(document.createElement('div'), { className: 'toolbar-popover-wrap' });
+  const popover = Object.assign(document.createElement('div'), { className: 'table-picker', hidden: true });
+  popover.setAttribute('role', 'dialog');
+  popover.setAttribute('aria-label', '選擇表格大小');
+
+  const label = Object.assign(document.createElement('div'), { className: 'table-picker-label', textContent: '3 × 3 表格' });
+  const grid = Object.assign(document.createElement('div'), { className: 'table-picker-grid' });
+  const cells: HTMLButtonElement[] = [];
+
+  const highlight = (rows: number, cols: number) => {
+    label.textContent = `${rows} × ${cols} 表格`;
+    for (const c of cells) {
+      c.classList.toggle('is-selected', Number(c.dataset.r) <= rows && Number(c.dataset.c) <= cols);
+    }
+  };
+
+  const close = () => {
+    popover.hidden = true;
+    btn.setAttribute('aria-expanded', 'false');
+    btn.classList.remove('is-active');
+  };
+
+  const btn = makeBtn('btn-insert-table', '插入表格 (Insert Table)', ICONS.table, () => {
+    const nextOpen = popover.hidden;
+    popover.hidden = !nextOpen;
+    btn.setAttribute('aria-expanded', String(nextOpen));
+    btn.classList.toggle('is-active', nextOpen);
+    if (nextOpen) highlight(3, 3);
+  }, '表格');
+  btn.setAttribute('aria-haspopup', 'dialog');
+  btn.setAttribute('aria-expanded', 'false');
+
+  for (let r = 1; r <= 5; r++) {
+    for (let c = 1; c <= 5; c++) {
+      const cell = Object.assign(document.createElement('button'), { type: 'button', className: 'table-picker-cell' });
+      cell.dataset.r = String(r);
+      cell.dataset.c = String(c);
+      cell.setAttribute('aria-label', `插入 ${r} × ${c} 表格`);
+      cell.addEventListener('mouseenter', () => highlight(r, c));
+      cell.addEventListener('focus', () => highlight(r, c));
+      cell.addEventListener('click', () => { close(); onPick(r, c); });
+      cells.push(cell);
+      grid.appendChild(cell);
+    }
+  }
+
+  document.addEventListener('mousedown', (e) => {
+    if (!popover.hidden && !wrap.contains(e.target as Node)) close();
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !popover.hidden) { close(); btn.focus(); }
+  });
+
+  popover.append(label, grid);
+  wrap.append(btn, popover);
+  return wrap;
 }
 
 export function createToolbar(actions: ToolbarActions, initialState: ToolbarInitialState): ToolbarController {
@@ -79,6 +139,7 @@ export function createToolbar(actions: ToolbarActions, initialState: ToolbarInit
     makeBtn('btn-import', '匯入 Markdown 檔案 (.md)', ICONS.importFile, actions.onImport, '匯入'),
     makeBtn('btn-export', '匯出為 .md 檔案 (Ctrl/Cmd+S)', ICONS.exportFile, actions.onExport, '匯出'),
     makeBtn('btn-sample', '載入範例文件 (Load Sample)', ICONS.sample, actions.onLoadSample, '範例'),
+    createTablePicker(actions.onInsertTable),
     divider,
     sourceBtn,
     themeBtn,

@@ -6,6 +6,7 @@ export interface EditorController {
   setSourceMode(enabled: boolean): void;
   isSourceMode(): boolean;
   focus(): void;
+  insertTable(rows?: number, cols?: number): void;
   destroy(): void;
 }
 export interface EditorCallbacks {
@@ -17,6 +18,7 @@ export interface ToolbarActions {
   onImport: () => void;
   onExport: () => void;
   onLoadSample: () => void;
+  onInsertTable: (rows: number, cols: number) => void;
   onToggleSource: () => void;
   onToggleTheme: () => void;
   onRename: (name: string) => void;
