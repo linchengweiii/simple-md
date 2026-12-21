@@ -215,8 +215,8 @@ function buildLivePreviewDecorations(
       if (name === 'HorizontalRule') {
         const active = isSelectionOnLines(state, from, to);
         const line = state.doc.lineAt(from);
+        decos.push(Decoration.line({ class: 'cm-md-hr-line' }).range(line.from));
         if (!active) {
-          decos.push(Decoration.line({ class: 'cm-md-hr-line' }).range(line.from));
           tryAddReplace(from, to, Decoration.replace({ widget: new HrWidget(from) }));
         } else {
           decos.push(Decoration.mark({ class: 'cm-md-mark' }).range(from, to));

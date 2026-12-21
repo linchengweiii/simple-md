@@ -107,7 +107,7 @@ export class HrWidget extends WidgetType {
   }
 
   toDOM(view: EditorView): HTMLElement {
-    const wrap = document.createElement('div');
+    const wrap = document.createElement('span');
     wrap.className = 'cm-md-hr-widget';
     wrap.title = '點擊編輯分隔線';
 
